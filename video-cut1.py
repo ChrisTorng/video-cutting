@@ -7,11 +7,18 @@ import shutil
 from typing import List, Tuple
 
 def parse_time(time_str: str) -> float:
-    match = re.match(r'(\d+):(\d+)(?::(\d+(?:\.\d+)?))?', time_str)
+    # Adjusted regex to handle M:S and M:S.ms
+    match = re.fullmatch(r"(\d+):(\d+(?:\.\d+)?)", time_str)
     if not match:
-        raise ValueError(f"Invalid time: {time_str}")
-    h, m, s = match.groups(default='0')
-    return int(h) * 3600 + int(m) * 60 + float(s)
+        # If no match, try to parse as seconds directly (for inputs like "120")
+        try:
+            return float(time_str)
+        except ValueError:
+            raise ValueError(f"Invalid time format: {time_str}. Expected M:S, M:S.ms, or seconds.")
+
+    m, s = match.groups()
+    result = int(m) * 60 + float(s)
+    return result
 
 def parse_time_ranges_file(filepath: str) -> List[Tuple[float, float]]:
     with open(filepath, 'r', encoding='utf-8') as f:
@@ -39,7 +46,9 @@ def cut_and_fade_segments(video_file, ranges, overlap_time, temp_dir):
     for idx, (start, end) in enumerate(ranges):
         duration = end - start
         seg_path = os.path.join(temp_dir, f'segment_{idx}.mp4')
-        fade_in = fade_out = ''
+        
+        print(f"切割片段 {idx+1}: {start}s - {end}s (持續時間: {duration}s)")
+        
         # 處理淡入淡出
         if overlap_time > 0:
             fade_in = f"fade=t=in:st=0:d={overlap_time}"
@@ -49,7 +58,7 @@ def cut_and_fade_segments(video_file, ranges, overlap_time, temp_dir):
             (
                 ffmpeg
                 .input(video_file, ss=start, t=duration)
-                .output(seg_path, vcodec='libx264', acodec='aac', vf=vf, af=af, strict='experimental', movflags='faststart', loglevel='error')
+                .output(seg_path, vcodec='libx264', acodec='aac', vf=vf, af=af, movflags='faststart')
                 .overwrite_output()
                 .run()
             )
@@ -57,7 +66,7 @@ def cut_and_fade_segments(video_file, ranges, overlap_time, temp_dir):
             (
                 ffmpeg
                 .input(video_file, ss=start, t=duration)
-                .output(seg_path, vcodec='copy', acodec='copy', movflags='faststart', loglevel='error')
+                .output(seg_path, vcodec='copy', acodec='copy', movflags='faststart')
                 .overwrite_output()
                 .run()
             )
@@ -65,19 +74,27 @@ def cut_and_fade_segments(video_file, ranges, overlap_time, temp_dir):
     return segment_files
 
 def concat_segments(segment_files, output_file):
+    print(f"合併 {len(segment_files)} 個片段")
+    
     # 建立 concat 檔案
     concat_file = output_file + '.concat.txt'
     with open(concat_file, 'w', encoding='utf-8') as f:
         for seg in segment_files:
-            f.write(f"file '{os.path.abspath(seg)}'\n")
-    (
-        ffmpeg
-        .input(concat_file, format='concat', safe=0)
-        .output(output_file, c='copy', movflags='faststart', loglevel='error')
-        .overwrite_output()
-        .run()
-    )
-    os.remove(concat_file)
+            abs_path = os.path.abspath(seg).replace('\\', '/')
+            f.write(f"file '{abs_path}'\n")
+            print(f"  - {abs_path}")
+    
+    try:
+        (
+            ffmpeg
+            .input(concat_file, format='concat', safe=0)
+            .output(output_file, c='copy', movflags='faststart')
+            .overwrite_output()
+            .run()
+        )
+    finally:
+        if os.path.exists(concat_file):
+            os.remove(concat_file)
 
 def adjust_subtitle(srt_file, ranges, output_srt):
     # 讀取原始字幕
@@ -144,6 +161,13 @@ def main():
     # 解析時間切割檔
     try:
         ranges = parse_time_ranges_file(args.time_ranges_file)
+        print(f"解析到 {len(ranges)} 個時間範圍:")
+        total_duration = 0
+        for i, (start, end) in enumerate(ranges):
+            duration = end - start
+            total_duration += duration
+            print(f"  片段 {i+1}: {start}s - {end}s (持續時間: {duration}s)")
+        print(f"預期輸出總持續時間: {total_duration}s")
     except Exception as e:
         print(f"時間切割檔錯誤: {e}")
         exit(1)
