@@ -331,6 +331,100 @@ def adjust_subtitle(srt_file, ranges, output_srt):
     with open(output_srt, 'w', encoding='utf-8') as f:
         f.writelines(new_srt)
 
+def parse_youtube_chapters_file(filepath: str) -> List[Tuple[float, str]]:
+    """解析 YouTube 章節設定檔
+    
+    格式範例：
+    00:00 開場介紹
+    01:23 主題一：功能說明
+    05:45 主題二：實際操作
+    
+    Returns:
+        List[Tuple[float, str]]: [(時間戳(秒), 章節標題), ...]
+    """
+    chapters = []
+    with open(filepath, 'r', encoding='utf-8') as f:
+        for line_num, line in enumerate(f, 1):
+            line = line.strip()
+            if not line:
+                continue
+            
+            # 解析格式：時間 章節標題
+            # 支援 h:m:s, m:s 格式
+            match = re.match(r'^(\d{1,2}:\d{2}(?::\d{2})?)\s+(.+)$', line)
+            if not match:
+                raise ValueError(f"章節檔第 {line_num} 行格式錯誤: {line}")
+            
+            time_str, title = match.groups()
+            
+            # 解析時間 (支援 h:m:s 和 m:s 格式)
+            time_parts = time_str.split(':')
+            if len(time_parts) == 3:  # h:m:s
+                h, m, s = map(int, time_parts)
+                timestamp = h * 3600 + m * 60 + s
+            elif len(time_parts) == 2:  # m:s
+                m, s = map(int, time_parts)
+                timestamp = m * 60 + s
+            else:
+                raise ValueError(f"章節檔第 {line_num} 行時間格式錯誤: {time_str}")
+            
+            chapters.append((timestamp, title))
+    
+    # 檢查章節是否按時間順序排列
+    for i in range(1, len(chapters)):
+        if chapters[i][0] <= chapters[i-1][0]:
+            raise ValueError(f"章節時間必須按順序排列: {chapters[i-1][1]} -> {chapters[i][1]}")
+    
+    return chapters
+
+def adjust_youtube_chapters(chapters_file: str, ranges: List[Tuple[float, float]], output_chapters: str):
+    """調整 YouTube 章節設定檔時間對應切割後的影片
+    
+    Args:
+        chapters_file: 原始章節設定檔路徑
+        ranges: 時間切割範圍列表
+        output_chapters: 輸出章節設定檔路徑
+    """
+    # 解析原始章節
+    try:
+        original_chapters = parse_youtube_chapters_file(chapters_file)
+    except Exception as e:
+        print(f"章節檔解析錯誤: {e}")
+        return
+    
+    new_chapters = []
+    current_offset = 0
+    
+    # 處理每個切割範圍
+    for seg_idx, (start, end) in enumerate(ranges):
+        # 找出在此範圍內的章節
+        for timestamp, title in original_chapters:
+            if start <= timestamp < end:
+                # 調整時間到新的偏移位置
+                adjusted_time = timestamp - start + current_offset
+                new_chapters.append((adjusted_time, title))
+        
+        # 更新偏移量為目前所有片段的總長度
+        current_offset += (end - start)
+    
+    # 如果沒有找到任何章節，至少建立一個預設章節
+    if not new_chapters:
+        new_chapters.append((0, "影片內容"))
+    
+    # 確保第一個章節從 0:00 開始
+    if new_chapters and new_chapters[0][0] > 0:
+        new_chapters.insert(0, (0, "開始"))
+    
+    # 輸出新的章節檔案
+    with open(output_chapters, 'w', encoding='utf-8') as f:
+        for timestamp, title in new_chapters:
+            # 將秒數轉換為 m:s 格式
+            minutes = int(timestamp // 60)
+            seconds = int(timestamp % 60)
+            f.write(f"{minutes:02d}:{seconds:02d} {title}\n")
+    
+    print(f"YouTube 章節檔已建立: {output_chapters}")
+
 def main():
     parser = argparse.ArgumentParser(description='影片切割工具')
     parser.add_argument('video_file', help='輸入影片檔')
@@ -339,6 +433,7 @@ def main():
     parser.add_argument('-ov', '--overlap', type=float, default=0, help='重叠漸變時間(秒)')
     parser.add_argument('-s', '--subtitle', help='字幕檔 (srt) - 輸出為獨立檔案')
     parser.add_argument('-e', '--embed-subtitle', help='內嵌字幕檔 (srt) - 燒錄到影片右上角')
+    parser.add_argument('-c', '--chapters', help='YouTube 章節設定檔 - 依時間切割調整並輸出')
     args = parser.parse_args()
 
     # 獲取影片長度以支援開放時間範圍
@@ -380,6 +475,13 @@ def main():
             srt_output = os.path.splitext(output_file)[0] + '.srt'
             adjust_subtitle(args.subtitle, ranges, srt_output)
             print(f"字幕檔已建立: {srt_output}")
+        
+        # 處理章節檔案
+        if args.chapters:
+            # 建立章節檔案名稱（與影片檔同名但副檔名為 .chapters）
+            chapters_output = os.path.splitext(output_file)[0] + '.chapters'
+            adjust_youtube_chapters(args.chapters, ranges, chapters_output)
+            print(f"章節檔已建立: {chapters_output}")
 
     print(f"影片輸出完成: {output_file}")
     if args.embed_subtitle:

@@ -8,6 +8,7 @@
 - ✅ **完整品質保留**：優先使用 copy 模式，保持原影片品質
 - ✅ **漸變效果**：支援片段間的影片和音訊淡入淡出效果
 - ✅ **雙字幕支援**：獨立字幕檔輸出 + 內嵌字幕燒錄
+- ✅ **YouTube 章節**：自動調整章節時間對應切割後的影片
 - ✅ **智慧時間校正**：自動調整字幕時間對應切割後的影片
 - ✅ **批次處理**：一次處理多個時間範圍片段
 
@@ -44,6 +45,7 @@ python video-cutting.py <影片檔> <時間切割檔> [選項]
 - `-ov, --overlap`：設定漸變時間（秒，預設：0）
 - `-s, --subtitle`：指定字幕檔，輸出為獨立 .srt 檔案
 - `-e, --embed-subtitle`：指定字幕檔，內嵌燒錄到影片右上角
+- `-c, --chapters`：指定 YouTube 章節設定檔，依時間切割調整並輸出
 
 ### 時間切割檔格式
 
@@ -99,9 +101,14 @@ python video-cutting.py input.mp4 time-ranges.txt -s subtitle.srt
 python video-cutting.py input.mp4 time-ranges.txt -e subtitle.srt
 ```
 
-### 6. 完整功能組合
+### 6. 處理 YouTube 章節
 ```bash
-python video-cutting.py input.mp4 time-ranges.txt -o final.mp4 -ov 1.0 -s subtitle.srt -e burn-subtitle.srt
+python video-cutting.py input.mp4 time-ranges.txt -c chapters.txt
+```
+
+### 7. 完整功能組合
+```bash
+python video-cutting.py input.mp4 time-ranges.txt -o final.mp4 -ov 1.0 -s subtitle.srt -e burn-subtitle.srt -c chapters.txt
 ```
 
 ## 時間切割檔範例
@@ -113,11 +120,29 @@ python video-cutting.py input.mp4 time-ranges.txt -o final.mp4 -ov 1.0 -s subtit
 5:00-      # 保留 5 分鐘到結尾
 ```
 
+## YouTube 章節檔範例
+
+建立一個 `chapters.txt` 檔案：
+```
+00:00 開場介紹
+01:23 主題一：功能說明
+05:45 主題二：實際操作
+08:30 主題三：進階技巧
+12:15 結語與總結
+```
+
+**章節檔格式說明：**
+- 每行格式：`時間 章節標題`
+- 時間支援 `h:m:s` 或 `m:s` 格式
+- 章節必須按時間順序排列
+- 工具會自動調整章節時間對應切割後的影片
+
 ## 輸出檔案
 
 執行後會產生：
 - **影片檔**：`output.mp4`（或指定的檔名）
 - **字幕檔**（如有 `-s` 參數）：與影片檔同名的 `.srt` 檔案
+- **章節檔**（如有 `-c` 參數）：與影片檔同名的 `.chapters` 檔案
 
 ## 字幕處理說明
 
@@ -130,6 +155,15 @@ python video-cutting.py input.mp4 time-ranges.txt -o final.mp4 -ov 1.0 -s subtit
 - 燒錄在影片右上角邊緣位置
 - 不會與預設字幕位置重疊
 - 無法後續編輯，但相容性最佳
+
+## YouTube 章節處理說明
+
+### 章節檔案 (`-c`)
+- 自動調整章節時間戳記對應切割後的影片
+- 保持章節標題不變
+- 輸出格式相容 YouTube 章節規範
+- 如果第一個章節不是從 0:00 開始，會自動加入「開始」章節
+- 如果切割範圍內沒有任何章節，會自動建立「影片內容」章節
 
 ## 漸變效果說明
 
