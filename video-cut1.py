@@ -3,7 +3,6 @@ import ffmpeg
 import os
 import re
 import tempfile
-import shutil
 from typing import List, Tuple
 
 def parse_time(time_str: str) -> float:
@@ -47,8 +46,6 @@ def cut_and_fade_segments(video_file, ranges, overlap_time, temp_dir):
         duration = end - start
         seg_path = os.path.join(temp_dir, f'segment_{idx}.mp4')
         
-        print(f"切割片段 {idx+1}: {start}s - {end}s (持續時間: {duration}s)")
-        
         # 處理淡入淡出
         if overlap_time > 0:
             fade_in = f"fade=t=in:st=0:d={overlap_time}"
@@ -74,15 +71,12 @@ def cut_and_fade_segments(video_file, ranges, overlap_time, temp_dir):
     return segment_files
 
 def concat_segments(segment_files, output_file):
-    print(f"合併 {len(segment_files)} 個片段")
-    
     # 建立 concat 檔案
     concat_file = output_file + '.concat.txt'
     with open(concat_file, 'w', encoding='utf-8') as f:
         for seg in segment_files:
             abs_path = os.path.abspath(seg).replace('\\', '/')
             f.write(f"file '{abs_path}'\n")
-            print(f"  - {abs_path}")
     
     try:
         (
@@ -100,6 +94,7 @@ def adjust_subtitle(srt_file, ranges, output_srt):
     # 讀取原始字幕
     with open(srt_file, 'r', encoding='utf-8') as f:
         srt_lines = f.readlines()
+    
     pattern = re.compile(r'(\d{2}):(\d{2}):(\d{2}),(\d{3})')
     def srt_time_to_sec(h, m, s, ms):
         return int(h)*3600 + int(m)*60 + int(s) + int(ms)/1000
@@ -109,45 +104,47 @@ def adjust_subtitle(srt_file, ranges, output_srt):
         s = int(sec % 60)
         ms = int(round((sec - int(sec)) * 1000))
         return f"{h:02}:{m:02}:{s:02},{ms:03}"
+    
     # 解析字幕區間
     new_srt = []
     idx = 1
+    
     for seg_idx, (start, end) in enumerate(ranges):
         seg_offset = sum(r[1]-r[0] for r in ranges[:seg_idx])
+        
         for i in range(len(srt_lines)):
             line = srt_lines[i]
             if '-->' in line:
                 t1, t2 = line.split('-->')
-                m1 = pattern.findall(t1)
-                m2 = pattern.findall(t2)
+                m1 = pattern.findall(t1.strip())
+                m2 = pattern.findall(t2.strip())
                 if m1 and m2:
                     st = srt_time_to_sec(*m1[0])
                     et = srt_time_to_sec(*m2[0])
+                    
                     # 若字幕在此片段範圍內
-                    if st >= start and et <= end:
-                        # 調整時間
-                        new_st = sec_to_srt_time(st - start + seg_offset)
-                        new_et = sec_to_srt_time(et - start + seg_offset)
-                        new_srt.append(f"{idx}\n")
-                        new_srt.append(f"{new_st} --> {new_et}\n")
-                        # 取出字幕內容
-                        j = i + 1
-                        while j < len(srt_lines) and srt_lines[j].strip():
-                            new_srt.append(srt_lines[j])
-                            j += 1
-                        new_srt.append('\n')
-                        idx += 1
+                    if st < end and et > start:
+                        # 調整時間邊界
+                        adjusted_st = max(st, start) - start + seg_offset
+                        adjusted_et = min(et, end) - start + seg_offset
+                        
+                        # 確保調整後的時間是有效的
+                        if adjusted_et > adjusted_st:
+                            new_st = sec_to_srt_time(adjusted_st)
+                            new_et = sec_to_srt_time(adjusted_et)
+                            new_srt.append(f"{idx}\n")
+                            new_srt.append(f"{new_st} --> {new_et}\n")
+                            
+                            # 取出字幕內容
+                            j = i + 1
+                            while j < len(srt_lines) and srt_lines[j].strip():
+                                new_srt.append(srt_lines[j])
+                                j += 1
+                            new_srt.append('\n')
+                            idx += 1
+    
     with open(output_srt, 'w', encoding='utf-8') as f:
         f.writelines(new_srt)
-
-def mux_subtitle(video_file, srt_file, output_file):
-    (
-        ffmpeg
-        .input(video_file)
-        .output(output_file, vcodec='copy', acodec='copy', movflags='faststart', loglevel='error', **{'scodec': 'mov_text', 's': srt_file})
-        .overwrite_output()
-        .run()
-    )
 
 def main():
     parser = argparse.ArgumentParser(description='影片切割工具')
@@ -161,39 +158,36 @@ def main():
     # 解析時間切割檔
     try:
         ranges = parse_time_ranges_file(args.time_ranges_file)
-        print(f"解析到 {len(ranges)} 個時間範圍:")
-        total_duration = 0
-        for i, (start, end) in enumerate(ranges):
-            duration = end - start
-            total_duration += duration
-            print(f"  片段 {i+1}: {start}s - {end}s (持續時間: {duration}s)")
-        print(f"預期輸出總持續時間: {total_duration}s")
     except Exception as e:
         print(f"時間切割檔錯誤: {e}")
         exit(1)
+    
     min_dur = get_min_duration(ranges)
     if args.overlap > min_dur:
         print("漸變時間不可大於最小切割區間")
         exit(1)
+    
     # 決定輸出檔名
     if args.output:
         output_file = args.output
     else:
         base = os.path.splitext(os.path.basename(args.time_ranges_file))[0]
         output_file = base + '.mp4'
+    
     with tempfile.TemporaryDirectory() as temp_dir:
         # 切割片段
         segment_files = cut_and_fade_segments(args.video_file, ranges, args.overlap, temp_dir)
         # 合併片段
         concat_segments(segment_files, output_file)
+        
         # 處理字幕
         if args.subtitle:
-            temp_srt = os.path.join(temp_dir, 'output.srt')
-            adjust_subtitle(args.subtitle, ranges, temp_srt)
-            temp_mux = os.path.join(temp_dir, 'mux.mp4')
-            mux_subtitle(output_file, temp_srt, temp_mux)
-            shutil.move(temp_mux, output_file)
-    print(f"輸出完成: {output_file}")
+            # 建立 SRT 檔案名稱（與影片檔同名但副檔名為 .srt）
+            srt_output = os.path.splitext(output_file)[0] + '.srt'
+            adjust_subtitle(args.subtitle, ranges, srt_output)
+            print(f"字幕檔已建立: {srt_output}")
+
+    print(f"影片輸出完成: {output_file}")
 
 if __name__ == '__main__':
     main()
