@@ -1,5 +1,9 @@
 # video-cutting
 
+![Project preview](docs/project-preview.webp)
+
+Actual command output with a generated silent test-pattern video.
+
 Cut and join selected video ranges using FFmpeg. Supports crossfades, retimed SRT subtitles, burned-in subtitles and YouTube chapters.
 
 ## Usage
